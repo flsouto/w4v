@@ -138,6 +138,44 @@ class StorageService {
     })
   }
 
+  async updateHistory(limit, file) {
+    await this.ensureInitialized();
+    const record = file && {
+      id: `history:${String(Date.now()).padStart(15, '0')}:${crypto.randomUUID()}`,
+      name: file.name, type: file.type, size: file.size,
+      data: await file.arrayBuffer(), lastModified: file.lastModified, isGenerated: true,
+    };
+    const removed = [];
+    if (this.sessionFiles) {
+      if (record) this.sessionFiles.set(record.id, record);
+      const ids = [...this.sessionFiles.keys()].filter(id => id.startsWith('history:')).sort().reverse();
+      for (const id of ids.slice(limit)) {
+        this.sessionFiles.delete(id);
+        removed.push(id);
+      }
+      return { record, removed };
+    }
+    return new Promise((resolve, reject) => {
+      const transaction = this.db.transaction(STORE_NAME, 'readwrite');
+      transaction.oncomplete = () => resolve({ record, removed });
+      transaction.onabort = () => reject(transaction.error || new Error('History update was interrupted'));
+      const store = transaction.objectStore(STORE_NAME);
+      if (record) store.put(record);
+      // Scan keys only so pruning never loads the audio or touches saved samples.
+      const request = store.openKeyCursor(IDBKeyRange.bound('history:', 'history;'), 'prev');
+      let kept = 0;
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return;
+        if (kept++ >= limit) {
+          store.delete(cursor.key);
+          removed.push(cursor.key);
+        }
+        cursor.continue();
+      };
+    });
+  }
+
   async getAllFiles() {
     await this.ensureInitialized()
     if (this.sessionFiles) return [...this.sessionFiles.values()].map(fileFromRecord);

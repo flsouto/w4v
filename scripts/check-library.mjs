@@ -167,5 +167,89 @@ try {
   await page.getByText('Added to favorites',{exact:true}).waitFor();
   await page.getByRole('button',{name:'Favorite samples',exact:true}).click();
   assert.match(await page.locator('[data-capture="library-count"]').innerText(),/^1 \/ 3 loops/);
-  console.log('Library regression passed: 80 WAVs, worker export, zero full reads, stable previews, one bulk-delete transaction, incremental upload loader, filtered counts, and save/favorite feedback.');
+  const historyButton = page.getByRole('button', {name:'Loop history', exact:true});
+  const rows = page.locator('article');
+  assert.equal(await page.getByRole('button', {name:'Advanced settings', exact:true}).count(), 0);
+  const historyAtRight = await historyButton.evaluate(button =>
+    Math.abs(button.getBoundingClientRect().right - button.parentElement.getBoundingClientRect().right) < 1);
+  assert.equal(historyAtRight, true);
+  await historyButton.click();
+  await rows.first().waitFor();
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button', {name:'Delete filtered samples', exact:true}).click();
+  await page.getByText('Generated loops will appear here.', {exact:true}).waitFor();
+  async function generateLoop() {
+    const previous = await page.evaluate(() => document.querySelector('.output-name')?.textContent ?? null);
+    await page.getByRole('button', {name:'Generate loop', exact:true}).click();
+    await page.waitForFunction(name => {
+      const current = document.querySelector('.output-name')?.textContent;
+      return current && current !== name;
+    }, previous);
+    return page.locator('.output-name').textContent();
+  }
+  await page.getByRole('button', {name:'All samples', exact:true}).click();
+  const generated = [];
+  for (let i = 0; i < 3; i++) generated.unshift(await generateLoop());
+  assert.equal(await rows.count(), 3, 'History leaves the saved library count unchanged');
+  await historyButton.click();
+  await page.waitForFunction(() => document.querySelectorAll('article').length === 3);
+  assert.deepEqual(await rows.locator('.filename').allTextContents(), generated);
+  const newest = await generateLoop();
+  await rows.getByText(newest, {exact:true}).waitFor();
+  assert.deepEqual(await rows.locator('.filename').allTextContents(), [newest, ...generated]);
+  const newestRow = rows.first();
+  await newestRow.getByRole('button', {name:'Favorite', exact:true}).click();
+  await newestRow.getByRole('button', {name:'Remove favorite', exact:true}).waitFor();
+  const [historyDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    newestRow.getByRole('button', {name:`Download ${newest}`, exact:true}).click(),
+  ]);
+  assert.equal(historyDownload.suggestedFilename(), newest);
+  assert.equal(await historyDownload.failure(), null);
+  const saveName = generated[0];
+  await rows.getByRole('button', {name:`Save ${saveName} to library`, exact:true}).click();
+  await page.getByText('Loop saved to library', {exact:true}).waitFor();
+  await newestRow.getByRole('button', {name:`${newest} saved to library`, exact:true}).waitFor();
+  await page.getByRole('button', {name:'Favorite samples', exact:true}).click();
+  await rows.getByText(newest, {exact:true}).waitFor();
+  await page.getByRole('button', {name:'Generated samples', exact:true}).click();
+  assert.deepEqual((await rows.locator('.filename').allTextContents()).sort(), [newest, saveName].sort());
+  await page.reload();
+  await historyButton.click();
+  await rows.getByText(newest, {exact:true}).waitFor();
+  assert.deepEqual(await rows.locator('.filename').allTextContents(), [newest, ...generated]);
+  await newestRow.getByRole('button', {name:'Remove favorite', exact:true}).waitFor();
+  await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('audioSamplerDB', 1);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const transaction = db.transaction('audioFiles', 'readwrite');
+    const store = transaction.objectStore('audioFiles');
+    const source = store.getAll(IDBKeyRange.bound('history:', 'history;'));
+    source.onsuccess = () => {
+      const [fixture] = source.result;
+      for (let i = 1; i <= 18; i++) {
+        store.put({...fixture, id:`history:${String(i).padStart(15, '0')}:legacy`, name:`legacy-${i}.wav`});
+      }
+    };
+    await new Promise((resolve, reject) => {
+      transaction.oncomplete = resolve;
+      transaction.onabort = () => reject(transaction.error);
+    });
+    db.close();
+  });
+  await page.reload();
+  await historyButton.click();
+  await page.waitForFunction(() => document.querySelectorAll('article').length === 20);
+  assert.equal(await rows.last().locator('.filename').textContent(), 'legacy-3.wav');
+  const latest = await generateLoop();
+  await rows.getByText(latest, {exact:true}).waitFor();
+  assert.equal(await rows.count(), 20);
+  assert.equal(await rows.first().locator('.filename').textContent(), latest);
+  assert.equal(await rows.last().locator('.filename').textContent(), 'legacy-4.wav');
+  await page.getByRole('button', {name:'Generated samples', exact:true}).click();
+  assert.deepEqual((await rows.locator('.filename').allTextContents()).sort(), [newest, saveName].sort());
+  console.log('Library regression passed: 80 WAVs, worker export, zero full reads, stable previews, one bulk-delete transaction, incremental upload loader, filtered counts, save/favorite feedback, and 20-loop history retention.');
 } finally {await browser?.close();if(server) await new Promise(resolve=>{server.httpServer.closeAllConnections?.();server.httpServer.close(resolve);});}

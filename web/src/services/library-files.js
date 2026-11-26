@@ -3,6 +3,7 @@ export function fileFromRecord(record) {
   Object.defineProperties(file, {
     id:{value:record.id},
     storePack:{value:record.storePack || null},
+    isHistory:{value:record.id.startsWith('history:')},
     isGenerated:{value:record.isGenerated || record.name.includes('generated-')},
     favorite:{value:Boolean(record.favorite),writable:true},
   });
@@ -13,6 +14,7 @@ export function withFavorite(file, favorite) {
   const updated = new File([file],file.name,{type:file.type,lastModified:file.lastModified});
   Object.defineProperties(updated, {
     storePack:{value:file.storePack || null},
+    isHistory:{value:file.isHistory},
     id:{value:file.id}, isGenerated:{value:file.isGenerated}, favorite:{value:favorite,writable:true},
     // Metadata changes share the original immutable audio; previews need not reload.
     audioSource:{value:file.audioSource || file},

@@ -15,6 +15,8 @@ import './style.css';
 import builtInPatternText from '../../src/blenders/mosaic-patterns.txt?raw';
 import { loadPatternSettings, PATTERN_STORAGE_KEY } from './services/mosaic-patterns.js';
 import { MosaicPatterns } from './components/MosaicPatterns.jsx';
+const HISTORY_LIMIT = 20;
+const savedHistoryId = file => `saved-${file.id}`;
 const builtInPatterns = builtInPatternText.trim().split('\n');
 
 function App() {
@@ -33,6 +35,8 @@ function App() {
   if (!engine.current) engine.current = new Engine();
   const context = useRef(null), operation = useRef(0), savingOutput = useRef(false);
   const [files, setFiles] = useState([]), [filter, setFilter] = useState('all');
+  const historyWrites = useRef(Promise.resolve());
+  const savingHistory = useRef(new Set());
   const [catalog, setCatalog] = useState({ blenders: [], effects: [] });
   const [blender, setBlender] = useState(renderMode ? '' : 'mosaic'), [effect, setEffect] = useState('');
   const [random, setRandom] = useState(false), [enabled, setEnabled] = useState([]);
@@ -66,7 +70,16 @@ function App() {
       if (retry) await storage.reconnect();
       const [saved, info] = await Promise.all([storage.getAllFiles(), storage.getStorageInfo()]);
       if (token !== libraryOperation.current) return;
-      setFiles(saved); setUsage(info);
+      if (saved.filter(file => file.isHistory).length > HISTORY_LIMIT) {
+        const { removed } = await storage.updateHistory(HISTORY_LIMIT);
+        if (token !== libraryOperation.current) return;
+        const deleted = new Set(removed);
+        setFiles(saved.filter(file => !deleted.has(file.id)));
+        refreshUsage();
+      } else {
+        setFiles(saved);
+        setUsage(info);
+      }
     } catch (error) {
       if (token === libraryOperation.current) setLibraryError(error.message || 'Browser storage is unavailable.');
     } finally { if (token === libraryOperation.current) setLoadingLibrary(false); }
@@ -96,7 +109,11 @@ function App() {
     });
     return () => { active = false; delete window.__looplicatorCapture; };
   }, [renderMode]);
-  const visible = files.filter(file => filter === 'all' || (filter === 'favorite' ? file.favorite : filter === 'generated' ? file.isGenerated : !file.isGenerated));
+  const libraryFiles = files.filter(file => !file.isHistory);
+  const savedHistory = new Map(libraryFiles.map(file => [file.id, file]));
+  const historyFiles = files.filter(file => file.isHistory).sort((a, b) => b.id.localeCompare(a.id));
+  const visible = filter === 'history' ? historyFiles : libraryFiles.filter(file =>
+    filter === 'all' || (filter === 'favorite' ? file.favorite : filter === 'generated' ? file.isGenerated : !file.isGenerated));
   const downloadableFiles = visible.filter(canDownloadFile);
   const report = useCallback(task => Promise.resolve().then(task).catch(error => setMessage(error.message)), []);
   const removeFile = useCallback(id => report(async () => {
@@ -110,6 +127,34 @@ function App() {
     setFiles(previous=>previous.map(item=>item.id===file.id ? withFavorite(item,favorite) : item));
     notify(favorite ? 'favorite' : 'unfavorite',favorite ? 'Added to favorites' : 'Removed from favorites',file.id);
   }), [report,notify]);
+  function applyHistoryChange({ record, removed }) {
+    const deleted = new Set(removed);
+    setFiles(previous => {
+      const remaining = previous.filter(file => !deleted.has(file.id));
+      return record && !deleted.has(record.id) ? upsertFile(remaining, fileFromRecord(record)) : remaining;
+    });
+    refreshUsage();
+  }
+  const saveHistoryFile = useCallback((file, saved, toggleFavorite = false) => report(async () => {
+    const id = savedHistoryId(file);
+    if (savingHistory.current.has(id)) return;
+    savingHistory.current.add(id);
+    try {
+      if (saved) {
+        if (toggleFavorite) await favoriteFile(saved);
+        return;
+      }
+      const copy = new File([file], file.name, {type:file.type, lastModified:file.lastModified});
+      Object.defineProperty(copy, 'id', {value:id});
+      const favorite = toggleFavorite || file.favorite;
+      const retained = fileFromRecord(await storage.saveFile(copy, {isGenerated:true, favorite}));
+      setFiles(previous => upsertFile(previous, retained));
+      notify(toggleFavorite ? 'favorite' : 'save', toggleFavorite ? 'Saved to favorites' : 'Loop saved to library', id);
+      refreshUsage();
+    } finally {
+      savingHistory.current.delete(id);
+    }
+  }), [report, favoriteFile, notify, refreshUsage]);
   async function upload(event) {
     const selected=[...event.target.files];event.target.value='';
     if(!selected.length || uploading.current)return;
@@ -181,11 +226,19 @@ function App() {
       const buffer = await audio().decodeAudioData(response.result.slice().buffer);
       if (token !== operation.current) return;
       const bytes = response.result, blob = new Blob([bytes], { type: 'audio/wav' });
-      setOutput({ bytes, buffer, url: URL.createObjectURL(blob), pattern: fxOnly ? (chosenFx === 'reverse' ? output.pattern?.split('').reverse().join('') : output.pattern) : response.pattern, name: `generated-${fxOnly ? chosenFx : chosen}-${selectedSeed}.wav` });
+      const nextOutput = { bytes, buffer, url: URL.createObjectURL(blob), pattern: fxOnly ? (chosenFx === 'reverse' ? output.pattern?.split('').reverse().join('') : output.pattern) : response.pattern, name: `generated-${fxOnly ? chosenFx : chosen}-${selectedSeed}.wav` };
+      setOutput(nextOutput);
       if (!fxOnly && !captureRequested) setSupportGenerationCount(count => count + 1);
       if (random && !fxOnly) setBlender(chosen);
       if (randomFx && !previewPattern) setEffect(chosenFx);
-      if (randomBpm && !locked) setBpm(Math.floor(Math.random() * (range[1] - range[0] + 1)) + range[0]);
+      const tempo = randomBpm && !locked ? Math.floor(Math.random() * (range[1] - range[0] + 1)) + range[0] : bpm;
+      if (randomBpm && !locked) setBpm(tempo);
+      if (!captureRequested) {
+        historyWrites.current = historyWrites.current.then(async () => {
+          const file = await outputFile(nextOutput, tempo);
+          applyHistoryChange(await storage.updateHistory(HISTORY_LIMIT, file));
+        }).catch(error => setMessage(`Could not record loop history: ${error.message}`));
+      }
       setMessage('');
     } catch (error) { if (token === operation.current) setMessage(error.message); }
     finally { if (token === operation.current) setBusy(false); }
@@ -242,14 +295,14 @@ function App() {
   return <div className="app" data-capture="app">
     <header data-capture="header"><img src={`${import.meta.env.BASE_URL}looplicator.png`} alt=""/><div><h1>Looplicator DAW</h1><span>Feed the loop. Fuel the machine.</span></div><div className="header-links"><a href="/news/">News</a><span className="badge">v{__APP_VERSION__}</span></div></header>
     <div className="layout"><aside><div className="row"><h2>Sample library</h2><IconButton icon={libraryBusy ? 'loader' : 'plus'} className={libraryBusy ? 'upload-button spin' : 'upload-button'} label="Add files" disabled={libraryBusy || Boolean(libraryError)} onClick={() => { setSamplesMinimized(false); setAddingSamples(true); }}/><input ref={uploadInput} disabled={libraryBusy || Boolean(libraryError)} aria-label="Add audio files" type="file" accept=".wav,audio/wav" multiple hidden onChange={upload}/></div>
-      <p className="muted" data-capture="library-count">{visible.length} / {files.length} loops · {usage ? `${(usage.used / 1048576).toFixed(1)} MB ${temporaryLibrary ? 'in session' : 'stored'}` : 'Local storage'}</p>
+      <p className="muted" data-capture="library-count">{visible.length} / {filter === 'history' ? historyFiles.length : libraryFiles.length} loops · {usage ? `${(usage.used / 1048576).toFixed(1)} MB ${temporaryLibrary ? 'in session' : 'stored'}` : 'Local storage'}</p>
       {libraryError && <div className="library-recovery" role="alert"><p>Your saved library could not be opened. Existing samples have not been changed.</p><div className="actions"><button type="button" onClick={() => readLibrary(true)}>Retry library</button><button type="button" onClick={useTemporaryLibrary}>Use temporary library</button></div><details><summary>Error details</summary><p>{libraryError}</p></details></div>}
       {temporaryLibrary && <p className="muted" role="status">Temporary library — files will be lost when this page is reloaded.</p>}
       {loadingLibrary && <div className="upload-progress" role="status"><span>Loading your library…</span><progress aria-label="Library loading"/></div>}
       {uploadProgress && !uploadProgress.stage && <div className="upload-progress" role="status"><span>Loading loops {uploadProgress.completed} / {uploadProgress.total}</span><progress aria-label="Loop upload progress" value={uploadProgress.completed} max={uploadProgress.total}/></div>}
     {addingSamples && <AddSamplesDialog onClose={() => setAddingSamples(false)} onComputer={() => uploadInput.current.click()} onLoadPack={loadStorePack} progress={uploadProgress} minimized={samplesMinimized} onMinimize={() => setSamplesMinimized(true)} onRestore={() => setSamplesMinimized(false)}/>}
-      <nav>{['all', 'uploaded', 'generated', 'favorite'].map(value => <IconButton key={value} icon={{all: 'grid', uploaded: 'upload', generated: 'wave', favorite: 'star'}[value]} label={{all: 'All samples', uploaded: 'Uploaded samples', generated: 'Generated samples', favorite: 'Favorite samples'}[value]} aria-pressed={filter === value} className={filter === value ? 'active' : ''} onClick={() => setFilter(value)}/>)}</nav>
-      <div className="files" data-capture="library">{!visible.length && !libraryBusy && <p className="empty">Add three WAV samples to start making loops.</p>}{visible.map(file => <LibraryFile key={file.id} file={file} highlighted={feedback?.loopId===file.id} onError={setMessage} onDelete={removeFile} onFavorite={favoriteFile}/>)}</div>
+      <nav>{['all', 'uploaded', 'generated', 'favorite', 'history'].map(value => <IconButton key={value} icon={{all: 'grid', uploaded: 'upload', generated: 'wave', favorite: 'star', history: 'history'}[value]} label={{all: 'All samples', uploaded: 'Uploaded samples', generated: 'Generated samples', favorite: 'Favorite samples', history: 'Loop history'}[value]} aria-pressed={filter === value} className={value === 'history' ? 'history-filter' : ''} onClick={() => setFilter(value)}/>)}</nav>
+      <div className="files" data-capture="library">{!visible.length && !libraryBusy && <p className="empty">{filter === 'history' ? 'Generated loops will appear here.' : 'Add three WAV samples to start making loops.'}</p>}{visible.map(file => <LibraryFile key={file.id} file={file} savedHistory={file.isHistory ? savedHistory.get(savedHistoryId(file)) : undefined} highlighted={feedback?.loopId===file.id || (file.isHistory && feedback?.loopId===savedHistoryId(file))} onError={setMessage} onDelete={removeFile} onFavorite={favoriteFile} onSave={saveHistoryFile}/>)}</div>
       <div className="actions library-actions">{(!visible.length || downloadableFiles.length > 0) && <IconButton icon="download" label="Download filtered samples as ZIP" disabled={!downloadableFiles.length} onClick={() => report(zip)}/>}<IconButton icon="trash" label="Delete filtered samples" disabled={!visible.length} onClick={() => report(deleteFiltered)}/></div>
       {visible.length > downloadableFiles.length && <p className="muted">Paid store samples are unavailable for download.</p>}
     </aside><main><section className="generator-section" aria-label="Generator">
@@ -276,10 +329,12 @@ function App() {
     {feedback && <div key={feedback.sequence} className="feedback-toast" role="status"><Icon name={feedback.kind==='favorite' ? 'star' : 'check'}/><span>{feedback.message}</span></div>}
   </div>;
 }
-const LibraryFile = memo(function LibraryFile({ file, highlighted, onDelete, onFavorite, onError }) {
+const LibraryFile = memo(function LibraryFile({ file, savedHistory, highlighted, onDelete, onFavorite, onSave, onError }) {
   const [url, setUrl] = useState(undefined);
   const audioSource = file.audioSource || file;
+  const favorite = file.isHistory ? Boolean(savedHistory?.favorite) : file.favorite;
   useEffect(() => { const next = file.previewUrl || URL.createObjectURL(audioSource); setUrl(next); return () => { if (!file.previewUrl) URL.revokeObjectURL(next); }; }, [audioSource, file.previewUrl]);
-  return <article className={highlighted ? 'recently-updated' : ''} data-capture="library-item" data-loop-id={file.id}><div className="row"><span className="filename" data-capture="library-name" title={file.name}>{file.name}</span><IconButton icon="star" label={file.favorite ? 'Remove favorite' : 'Favorite'} aria-pressed={file.favorite} className={file.favorite ? 'active favorite' : ''} onClick={() => onFavorite(file)}/>{canDownloadFile(file) && <IconButton icon="download" label={`Download ${file.name}`} onClick={() => download(file, file.name)}/>}<IconButton icon="trash" label={`Delete ${file.name}`} onClick={() => onDelete(file.id)}/></div><AudioPlayer key={url || file.id} src={url} name={file.name} durationHint={file.duration} onError={onError}/></article>;
+  return <article className={highlighted ? 'recently-updated' : ''} data-capture="library-item" data-loop-id={file.id}><div className="row"><span className="filename" data-capture="library-name" title={file.name}>{file.name}</span><IconButton icon="star" label={favorite ? 'Remove favorite' : 'Favorite'} aria-pressed={favorite} className={favorite ? 'active favorite' : ''} onClick={() => file.isHistory ? onSave(file, savedHistory, true) : onFavorite(file)}/>{file.isHistory && <IconButton icon="save" label={savedHistory ? `${file.name} saved to library` : `Save ${file.name} to library`} disabled={Boolean(savedHistory)} onClick={() => onSave(file, savedHistory)}/>}
+    {canDownloadFile(file) && <IconButton icon="download" label={`Download ${file.name}`} onClick={() => download(file, file.name)}/>}<IconButton icon="trash" label={`Delete ${file.name}`} onClick={() => onDelete(file.id)}/></div><AudioPlayer key={url || file.id} src={url} name={file.name} durationHint={file.duration} onError={onError}/></article>;
 });
 createRoot(document.getElementById('root')).render(<App/>);

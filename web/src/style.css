@@ -49,6 +49,7 @@ main { padding: 28px; max-width: 1200px; width: 100%; min-width: 0; }
 h2 { font-size: 17px; font-weight: 600; margin: 0; }
 .row { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
 nav { display: flex; gap: 6px; margin: 22px 0 12px; }
+.history-filter { margin-left: auto; }
 .active, button[aria-pressed=true] { color: var(--accent); border-color: var(--accent-border); background: var(--accent-surface); }
 .files { max-height: 65vh; overflow: auto; margin-bottom: 14px; scrollbar-width: none; }
 .files::-webkit-scrollbar { display: none; }
