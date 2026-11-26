@@ -23,7 +23,9 @@ pub fn get_blenders<'a>() -> HashMap<&'a str, BlenderFn<'a>> {
         ("m4ze", m4ze as BlenderFn),
         ("samplicat", samplicat as BlenderFn),
         ("dim", dim as BlenderFn),
-        ("glitch", glitch as BlenderFn)
+        ("glitch", glitch as BlenderFn),
+        ("samshuf", crate::blenders::samshuf::samshuf as BlenderFn),
+        ("bassy", crate::blenders::bassy::bassy as BlenderFn),
     ]);
     #[cfg(not(target_arch = "wasm32"))]
     blenders.insert("experimental", crate::blenders::experimental::experimental as BlenderFn);
@@ -48,7 +50,7 @@ fn blend_with_details(wavs: In<'_>, rng: &mut StdRng, blender: &str, post_fx: Op
     }
     let required = match blender {
         "samplicat" => 1,
-        "mosaic" | "delayer" | "xfade" | "m4ze" | "dim" | "glitch" => 2,
+        "mosaic" | "delayer" | "xfade" | "m4ze" | "dim" | "glitch" | "samshuf" | "bassy" => 2,
         _ => 3,
     };
     if wavs.len() < required {
@@ -76,21 +78,25 @@ fn blend_with_details(wavs: In<'_>, rng: &mut StdRng, blender: &str, post_fx: Op
     let func = blenders.get(blender).copied().or(experimental_func)
         .ok_or_else(|| format!("Invalid blender provided: {}", blender))?;
     let mut pattern = None;
-    let mut out = if blender == "mosaic" {
+    let mixed = if blender == "mosaic" {
         crate::blenders::mosaic::mosaic_with_pattern_details(wavs, rng, patterns).map(|(audio, selected)| {
             pattern = Some(selected);
             audio
         })
     } else { func(wavs, rng) };
 
-    if let Some(fx) = post_fx {
+    let mixed = mixed?;
+    let out = if let Some(fx) = post_fx {
         if fx.split(',').filter(|fx| *fx == "reverse").count() % 2 == 1 {
             pattern = pattern.map(|value| value.chars().rev().collect());
         }
-        out = crate::fx::apply_fx_with_rng(&out?, rng, fx.to_string());
-    }
-
-    let out = maxgain(&out?)?;
+        // Establish the usual starting level, then keep the gain chosen by the FX.
+        let audio = if fx.split(',').any(crate::fx::controls_level) { maxgain(&mixed)? } else { mixed };
+        let (processed, preserve_level) = crate::fx::apply_chain(&audio, rng, fx)?;
+        if preserve_level { processed } else { maxgain(&processed)? }
+    } else {
+        maxgain(&mixed)?
+    };
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(mixer) = experimental { return Ok(((mixer.finish)(out, rng)?, pattern)); }
     if blender == "glitch" {

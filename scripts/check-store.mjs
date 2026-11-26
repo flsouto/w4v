@@ -170,7 +170,24 @@ try {
   await page.reload();
   await page.waitForFunction(() => document.querySelectorAll('article').length === 3);
   assert.equal(await page.getByRole('button', {name:'Download filtered samples as ZIP', exact:true}).count(), 0, 'Paid restrictions must persist after reload and favorite edits');
-  console.log('Store regression passed: computer picker, catalog retry, dated packs, sequential MP3-to-WAV imports, incremental library updates, persisted PCM WAVs, partial failures, duplicate skipping, cancellation, thumbnails with fallbacks, random pack loading, background UI operation, and paid/free ZIP export rules.');
+  await page.addInitScript(() => { Math.random = () => 0.999999; });
+  const appUrl = new URL(page.url());
+  appUrl.hash = 'randpack';
+  const oldDownloads = trackRequests.filter(path => path === '/old.mp3').length;
+  // Force a full navigation with the hash already present on startup.
+  await page.goto('about:blank');
+  await page.goto(appUrl.href);
+  await importPanel.getByText('Pack processed. 1 added.', {exact:true}).waitFor();
+  await page.getByText('2026-01-01 - Old loop.wav', {exact:true}).waitFor();
+  assert.equal(new URL(page.url()).hash, '');
+  assert.equal(trackRequests.filter(path => path === '/old.mp3').length, oldDownloads + 1);
+  await page.reload();
+  await page.waitForFunction(() => document.querySelectorAll('article').length === 4);
+  assert.equal(await importPanel.count(), 0);
+  await page.evaluate(() => { location.hash = 'randpack'; });
+  await importPanel.getByText('Pack processed. 0 added · 1 already in library.', {exact:true}).waitFor();
+  assert.equal(trackRequests.filter(path => path === '/old.mp3').length, oldDownloads + 1);
+  console.log('Store regression passed: computer picker, catalog retry, dated packs, sequential MP3-to-WAV imports, incremental library updates, persisted PCM WAVs, partial failures, duplicate skipping, cancellation, thumbnails with fallbacks, random pack loading by button and URL, background UI operation, and paid/free ZIP export rules.');
 } finally {
   await browser?.close();
   if (server) await new Promise(resolve => { server.httpServer.closeAllConnections?.(); server.httpServer.close(resolve); });

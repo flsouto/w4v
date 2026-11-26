@@ -55,6 +55,23 @@ function App() {
   const [loadingLibrary, setLoadingLibrary] = useState(!renderMode);
   const libraryBusy=Boolean(uploadProgress)||loadingLibrary;
   const uploading = useRef(false), feedbackTimer = useRef(null), feedbackSequence = useRef(0);
+  useEffect(() => {
+    if (captureRequested || libraryBusy || libraryError || addingSamples) return;
+    function openRandomPack() {
+      if (location.hash.toLowerCase() !== '#randpack' || uploading.current || document.querySelector('dialog[open]')) return;
+      history.replaceState(history.state, '', location.pathname + location.search);
+      setSamplesMinimized(false);
+      setAddingSamples('random');
+    }
+    openRandomPack();
+    window.addEventListener('hashchange', openRandomPack);
+    document.addEventListener('close', openRandomPack, true);
+    return () => {
+      window.removeEventListener('hashchange', openRandomPack);
+      document.removeEventListener('close', openRandomPack, true);
+    };
+  }, [captureRequested, libraryBusy, libraryError, addingSamples]);
+
   const notify = useCallback((kind, message, loopId) => {
     clearTimeout(feedbackTimer.current);
     setFeedback({kind,message,loopId,sequence:++feedbackSequence.current});
@@ -294,13 +311,13 @@ function App() {
   async function zip() { if (!downloadableFiles.length) return; const archive = new JSZip(); for (const [i, file] of downloadableFiles.entries()) archive.file(`${i + 1}-${file.name}`, file); download(await archive.generateAsync({ type: 'blob' }), 'looplicator-samples.zip'); }
   return <div className="app" data-capture="app">
     <header data-capture="header"><img src={`${import.meta.env.BASE_URL}looplicator.png`} alt=""/><div><h1>Looplicator DAW</h1><span>Feed the loop. Fuel the machine.</span></div><div className="header-links"><a href="/news/">News</a><span className="badge">v{__APP_VERSION__}</span></div></header>
-    <div className="layout"><aside><div className="row"><h2>Sample library</h2><IconButton icon={libraryBusy ? 'loader' : 'plus'} className={libraryBusy ? 'upload-button spin' : 'upload-button'} label="Add files" disabled={libraryBusy || Boolean(libraryError)} onClick={() => { setSamplesMinimized(false); setAddingSamples(true); }}/><input ref={uploadInput} disabled={libraryBusy || Boolean(libraryError)} aria-label="Add audio files" type="file" accept=".wav,audio/wav" multiple hidden onChange={upload}/></div>
+    <div className="layout"><aside><div className="row"><h2>Sample library</h2><IconButton icon={libraryBusy ? 'loader' : 'plus'} className={libraryBusy ? 'upload-button spin' : 'upload-button'} label="Add files" disabled={libraryBusy || Boolean(libraryError)} onClick={() => { setSamplesMinimized(false); setAddingSamples('manual'); }}/><input ref={uploadInput} disabled={libraryBusy || Boolean(libraryError)} aria-label="Add audio files" type="file" accept=".wav,audio/wav" multiple hidden onChange={upload}/></div>
       <p className="muted" data-capture="library-count">{visible.length} / {filter === 'history' ? historyFiles.length : libraryFiles.length} loops · {usage ? `${(usage.used / 1048576).toFixed(1)} MB ${temporaryLibrary ? 'in session' : 'stored'}` : 'Local storage'}</p>
       {libraryError && <div className="library-recovery" role="alert"><p>Your saved library could not be opened. Existing samples have not been changed.</p><div className="actions"><button type="button" onClick={() => readLibrary(true)}>Retry library</button><button type="button" onClick={useTemporaryLibrary}>Use temporary library</button></div><details><summary>Error details</summary><p>{libraryError}</p></details></div>}
       {temporaryLibrary && <p className="muted" role="status">Temporary library — files will be lost when this page is reloaded.</p>}
       {loadingLibrary && <div className="upload-progress" role="status"><span>Loading your library…</span><progress aria-label="Library loading"/></div>}
       {uploadProgress && !uploadProgress.stage && <div className="upload-progress" role="status"><span>Loading loops {uploadProgress.completed} / {uploadProgress.total}</span><progress aria-label="Loop upload progress" value={uploadProgress.completed} max={uploadProgress.total}/></div>}
-    {addingSamples && <AddSamplesDialog onClose={() => setAddingSamples(false)} onComputer={() => uploadInput.current.click()} onLoadPack={loadStorePack} progress={uploadProgress} minimized={samplesMinimized} onMinimize={() => setSamplesMinimized(true)} onRestore={() => setSamplesMinimized(false)}/>}
+    {addingSamples && <AddSamplesDialog startRandom={addingSamples === 'random'} onClose={() => setAddingSamples(false)} onComputer={() => uploadInput.current.click()} onLoadPack={loadStorePack} progress={uploadProgress} minimized={samplesMinimized} onMinimize={() => setSamplesMinimized(true)} onRestore={() => setSamplesMinimized(false)}/>}
       <nav>{['all', 'uploaded', 'generated', 'favorite', 'history'].map(value => <IconButton key={value} icon={{all: 'grid', uploaded: 'upload', generated: 'wave', favorite: 'star', history: 'history'}[value]} label={{all: 'All samples', uploaded: 'Uploaded samples', generated: 'Generated samples', favorite: 'Favorite samples', history: 'Loop history'}[value]} aria-pressed={filter === value} className={value === 'history' ? 'history-filter' : ''} onClick={() => setFilter(value)}/>)}</nav>
       <div className="files" data-capture="library">{!visible.length && !libraryBusy && <p className="empty">{filter === 'history' ? 'Generated loops will appear here.' : 'Add three WAV samples to start making loops.'}</p>}{visible.map(file => <LibraryFile key={file.id} file={file} savedHistory={file.isHistory ? savedHistory.get(savedHistoryId(file)) : undefined} highlighted={feedback?.loopId===file.id || (file.isHistory && feedback?.loopId===savedHistoryId(file))} onError={setMessage} onDelete={removeFile} onFavorite={favoriteFile} onSave={saveHistoryFile}/>)}</div>
       <div className="actions library-actions">{(!visible.length || downloadableFiles.length > 0) && <IconButton icon="download" label="Download filtered samples as ZIP" disabled={!downloadableFiles.length} onClick={() => report(zip)}/>}<IconButton icon="trash" label="Delete filtered samples" disabled={!visible.length} onClick={() => report(deleteFiltered)}/></div>
@@ -325,7 +342,7 @@ function App() {
     </> : <p className="empty">Your next loop starts with three samples.</p>}</section>
     </main></div>
 
-    {!captureRequested && <SupportPrompt generationCount={supportGenerationCount} blocked={!ready || busy || libraryBusy || saving || (addingSamples && !samplesMinimized)}/>}
+    {!captureRequested && <SupportPrompt generationCount={supportGenerationCount} blocked={!ready || busy || libraryBusy || saving || location.hash.toLowerCase() === '#randpack' || (addingSamples && !samplesMinimized)}/>}
     {feedback && <div key={feedback.sequence} className="feedback-toast" role="status"><Icon name={feedback.kind==='favorite' ? 'star' : 'check'}/><span>{feedback.message}</span></div>}
   </div>;
 }

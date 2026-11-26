@@ -22,3 +22,7 @@ pub use glitch::glitch;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod experimental;
+
+pub mod samshuf;
+
+pub mod bassy;

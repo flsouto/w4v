@@ -47,14 +47,18 @@ mod tests {
     #[test]
     fn random_catalog_exposes_only_the_broad_experimental_entry() {
         let catalog = crate::blend::get_blenders();
-        assert_eq!(catalog.len(), 9);
+        assert_eq!(catalog.len(), 11);
         assert!(catalog.contains_key("experimental"));
         for mixer in MIXERS {
             assert!(!catalog.contains_key(mixer.name));
             assert!(find(mixer.name).is_some());
         }
         let browser = crate::blend::get_blenders_js();
-        assert_eq!(browser.len(), 8);
+        assert_eq!(browser.len(), 10);
+        for name in ["samshuf", "bassy"] {
+            assert!(catalog.contains_key(name));
+            assert!(browser.iter().any(|entry| entry == name));
+        }
         assert!(
             !browser
                 .iter()
@@ -73,12 +77,12 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(42);
         let selected = choose(&mut rng);
         let expected =
-            crate::blend::blend(&inputs, &mut rng, selected.name, Some("slower")).unwrap();
+            crate::blend::blend(&inputs, &mut rng, selected.name, Some("stretch")).unwrap();
         let actual = crate::blend::blend(
             &inputs,
             &mut StdRng::seed_from_u64(42),
             "experimental",
-            Some("slower"),
+            Some("stretch"),
         )
         .unwrap();
         assert_eq!(actual, expected);

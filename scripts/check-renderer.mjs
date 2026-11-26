@@ -37,6 +37,40 @@ try {
   assert.equal(await page.locator(targets.libraryItem).count(),2);
   assert.deepEqual(await page.locator(targets.libraryName).allTextContents(),['first.wav','second.wav']);
   const catalog=await capture.getCatalog();assert.ok(catalog.blenders.includes('dim'));assert.ok(catalog.blenders.includes('glitch'));assert.ok(catalog.effects.includes('reverse'));
+  const portedMixers = ['bassy', 'samshuf'];
+  const portedEffects = ['delay', 'modulate', 'oops', 'overdrive', 'pitch', 'stretch', 'tremolo'];
+  for (const mixer of portedMixers) assert.ok(catalog.blenders.includes(mixer), mixer);
+  for (const effect of portedEffects) assert.ok(catalog.effects.includes(effect), effect);
+  for (const effect of ['slower', 'faster', 'fade', 'chop', 'pan', 'gain']) assert.ok(!catalog.effects.includes(effect), effect);
+  const ported = await page.evaluate(async ({mixers, effects}) => {
+    const {Engine} = await import('/src/engine.js');
+    const engine = new Engine();
+    const audio = new AudioContext({sampleRate:8000});
+    try {
+      const wav = new Uint8Array(await (await fetch('/__compat/second.wav')).arrayBuffer());
+      const analyze = async (type, payload) => {
+        const {result} = await engine.run(type, {seed:'42', ...payload});
+        const buffer = await audio.decodeAudioData(result.buffer);
+        const samples = buffer.getChannelData(0);
+        const energy = channel => buffer.getChannelData(channel).reduce((sum, sample) => sum + sample * sample, 0);
+        return {channels: buffer.numberOfChannels, duration: buffer.duration,
+          audible: samples.some(sample => Math.abs(sample) > 0.001), finite: samples.every(Number.isFinite),
+          rms: Math.sqrt((energy(0) + energy(1)) / (2 * buffer.length))};
+      };
+      const results = {};
+      for (const mixer of mixers) results[mixer] = await analyze('blend', {wavs:[wav, wav, wav], blender:mixer});
+      for (const effect of effects) results[effect] = await analyze('effect', {wav, effect});
+      results.bassyOverdrive = await analyze('blend', {wavs:[wav, wav, wav], blender:'bassy', effect:'overdrive'});
+      return results;
+    } finally { await audio.close(); engine.cancel(); }
+  }, {mixers:portedMixers, effects:portedEffects});
+  for (const [name, result] of Object.entries(ported)) {
+    assert.equal(result.channels, 2, name);
+    assert.ok(result.audible && result.finite && result.duration > 0, name);
+  }
+  assert.ok(Math.abs(ported.pitch.duration - 8) < 0.01);
+  assert.ok(ported.stretch.duration > 8);
+  assert.ok(ported.bassyOverdrive.rms <= ported.bassy.rms * 0.8, 'Blend must preserve the Overdrive reduction');
   await capture.setPresentation({mixer:'random',fx:'random'});
   for (const [select,button] of [[targets.mixer,targets.randomMixer],[targets.fx,targets.randomFx]]) {
     assert.equal(await page.locator(select).inputValue(),'random');
@@ -112,6 +146,7 @@ try {
   browser=await chromium.launch({headless:true});const live=await browser.newPage();await live.addInitScript(key=>localStorage.setItem(key,JSON.stringify({supported:false,generatedSincePrompt:10})),SUPPORT_STORAGE_KEY);await live.goto(`http://127.0.0.1:${production.httpServer.address().port}/?render=1#support`);
   await live.waitForFunction(expected=>document.querySelector('[data-capture="mixer"]')?.options.length===expected,catalog.blenders.length);
   assert.deepEqual(await live.locator(`${targets.mixer} option`).allTextContents(),catalog.blenders);
+  assert.deepEqual(await live.locator(`${targets.fx} option`).allTextContents(),['None', ...catalog.effects]);
   assert.equal(await live.evaluate(()=>typeof window.__looplicatorCapture),'undefined');
   assert.equal(await live.locator('.support-dialog').count(),0,'Render URLs must suppress support prompts in production too');
   console.log('Renderer compatibility passed: v1 API, two loops, UI targets, waveform, rounded BPM, selections, playhead/excerpt wrap, real compilation A/V timing, and production isolation.');

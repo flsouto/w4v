@@ -16,6 +16,7 @@ pub mod x;
 pub mod add;
 pub mod chop;
 pub mod overdrive;
+pub mod oops;
 pub mod gain;
 pub mod maxgain;
 pub mod split;

@@ -1,6 +1,6 @@
 use wasm_bindgen::prelude::*;
 use clap::Parser;
-use crate::utils::{get_samples, clamp_samples, wrap_samples};
+use crate::utils::{get_samples, wrap_samples};
 
 // Helper function from fade.rs
 fn db_to_amplitude(db: f32) -> f32 {
@@ -13,18 +13,42 @@ pub fn overdrive(input_wav: &[u8], gain_db: f32, output_gain_db: f32) -> Result<
     let input_amplitude = db_to_amplitude(gain_db);
     let output_amplitude = db_to_amplitude(output_gain_db);
 
-    for sample in samples.iter_mut() {
-        // Apply input gain
-        let mut processed_sample = *sample * input_amplitude;
-
-        // Apply soft clipping (tanh function)
-        processed_sample = processed_sample.tanh();
-
-        // Apply output gain
-        *sample = processed_sample * output_amplitude;
+    for sample in &mut samples {
+        *sample = drive(*sample, input_amplitude, output_amplitude);
     }
 
-    clamp_samples(&mut samples);
+    wrap_samples(samples, spec)
+}
+
+fn drive(sample: f32, input_gain: f32, output_gain: f32) -> f32 {
+    ((sample * input_gain).tanh() * output_gain).tanh()
+}
+
+pub(crate) fn overdrive_fx(
+    wav: &[u8], gain_db: f32, output_gain_db: f32,
+) -> Result<Vec<u8>, String> {
+    let (mut samples, spec) = get_samples(wav)?;
+    let input_gain = db_to_amplitude(gain_db);
+    let output_gain = db_to_amplitude(output_gain_db);
+    let (mut dry_energy, mut wet_energy) = (0.0_f64, 0.0_f64);
+    let (mut dry_peak, mut wet_peak) = (0.0_f32, 0.0_f32);
+    for sample in &mut samples {
+        let dry = *sample;
+        *sample = drive(dry, input_gain, output_gain);
+        dry_peak = dry_peak.max(dry.abs());
+        wet_peak = wet_peak.max(sample.abs());
+        dry_energy += f64::from(dry).powi(2);
+        wet_energy += f64::from(*sample).powi(2);
+    }
+    if wet_peak > 0.0 {
+        // Keep both the peak and RMS at least 2 dB below the dry signal.
+        let trim = db_to_amplitude(-2.0);
+        let rms_ratio = (dry_energy / wet_energy).sqrt() as f32;
+        let compensation = (trim * rms_ratio.min(dry_peak / wet_peak)).min(1.0);
+        for sample in &mut samples {
+            *sample *= compensation;
+        }
+    }
     wrap_samples(samples, spec)
 }
 
@@ -79,5 +103,34 @@ mod tests {
 
         // Further checks could involve analyzing sample values for clipping/distortion
         // For now, just ensure it doesn't panic and produces output.
+    }
+}
+
+
+#[cfg(test)]
+mod compensation_tests {
+    use super::*;
+    use hound::{SampleFormat, WavSpec};
+
+    #[test]
+    fn overdrive_fx_attenuates_quiet_and_loud_inputs() {
+        let spec = WavSpec {
+            channels: 2,
+            sample_rate: 44100,
+            bits_per_sample: 32,
+            sample_format: SampleFormat::Float,
+        };
+        for amplitude in [0.001, 0.05, 0.9] {
+            let dry: Vec<f32> = (0..1024)
+                .map(|index| amplitude * (index as f32 * 0.11).sin())
+                .collect();
+            let input = wrap_samples(dry.clone(), spec).unwrap();
+            let output = overdrive_fx(&input, 35.0, -2.0).unwrap();
+            let (wet, _) = get_samples(&output).unwrap();
+            let peak = |data: &[f32]| data.iter().map(|x| x.abs()).fold(0.0_f32, f32::max);
+            let energy = |data: &[f32]| data.iter().map(|x| x * x).sum::<f32>();
+            assert!(peak(&wet) > 0.0 && peak(&wet) <= peak(&dry) * 0.8);
+            assert!(energy(&wet) <= energy(&dry) * 0.64);
+        }
     }
 }

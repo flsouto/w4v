@@ -61,10 +61,7 @@ fn render(wavs: &[&[u8]], params: Params) -> Result<Vec<u8>, String> {
         return Err("dim's 3000 Hz highpass requires a sample rate above 6000 Hz".into());
     }
     if params.oops && channels == 2 {
-        for frame in a.chunks_exact_mut(2) {
-            let side = (frame[0] - frame[1]).clamp(-1.0, 1.0);
-            frame.fill(side);
-        }
+        crate::oops::subtract_stereo(&mut a);
     }
     let frames = ((a.len() / channels) as f64 / params.speed).round() as usize;
     // Limit intermediate PCM to 32 million samples (~128 MB), including slowed audio.
@@ -86,13 +83,7 @@ fn render(wavs: &[&[u8]], params: Params) -> Result<Vec<u8>, String> {
     // `delay .d` pads the first channel only. PHP cut(0, '-.d') then removes
     // that extra duration, leaving this channel shifted inside the original length.
     let offset = (params.delay * rate).round() as usize;
-    for frame in (0..frames).rev() {
-        out[frame * channels] = if frame >= offset {
-            out[(frame - offset) * channels]
-        } else {
-            0.0
-        };
-    }
+    crate::fx::mixer_fx::delay_first_channel(&mut out, channels, offset);
     // PHP halves once (it does not repeatedly halve until <=40 seconds).
     if frames as f64 / rate > 40.0 {
         out.truncate((frames / 2) * channels);

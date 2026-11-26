@@ -22,7 +22,7 @@
     "test:compat": "npm run test:renderer && node scripts/check-library.mjs && node scripts/check-store.mjs && node scripts/check-support.mjs && node scripts/check-news.mjs && node scripts/check-storage.mjs",
     "check": "npm test && npm run test:compat"
   },
-  "version": "3.3.1",
+  "version": "3.4.0",
   "devDependencies": {
     "fast-glob": "^3.3.3",
     "playwright": "^1.64.1"

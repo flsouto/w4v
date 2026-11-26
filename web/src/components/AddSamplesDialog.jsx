@@ -1,10 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon, IconButton } from './Icon.jsx';
 import { fetchStoreCatalog, randomStorePack } from '../services/looplicator-store.js';
 
-export function AddSamplesDialog({ onClose, onComputer, onLoadPack, progress, minimized, onMinimize, onRestore }) {
-  const dialog = useRef(null), importController = useRef(null);
-  const [source, setSource] = useState(''), [packs, setPacks] = useState(null), [selected, setSelected] = useState('');
+export function AddSamplesDialog({ onClose, onComputer, onLoadPack, progress, minimized, onMinimize, onRestore, startRandom = false }) {
+  const dialog = useRef(null), importController = useRef(null), randomPending = useRef(startRandom);
+  const [source, setSource] = useState(startRandom ? 'store' : ''), [packs, setPacks] = useState(null), [selected, setSelected] = useState('');
   const [error, setError] = useState(''), [retry, setRetry] = useState(0), [loading, setLoading] = useState(false), [result, setResult] = useState(null);
   useEffect(() => {
     return () => importController.current?.abort();
@@ -26,7 +26,7 @@ export function AddSamplesDialog({ onClose, onComputer, onLoadPack, progress, mi
   useEffect(() => {
     dialog.current.querySelector('input[name="store-pack"]:checked')?.closest('label')?.scrollIntoView({ block: 'nearest' });
   }, [selected]);
-  async function load(pack = packs.find(pack => pack.id === selected)) {
+  const load = useCallback(async pack => {
     if (!pack || !pack.trackCount || loading) return;
     setSelected(pack.id);
     const controller = new AbortController();
@@ -35,7 +35,14 @@ export function AddSamplesDialog({ onClose, onComputer, onLoadPack, progress, mi
     try { setResult(await onLoadPack(pack, controller.signal)); }
     catch (error) { if (!controller.signal.aborted) setError(error.message); }
     finally { setLoading(false); }
-  }
+  }, [loading, onLoadPack, onMinimize]);
+  useEffect(() => {
+    if (!packs || !randomPending.current) return;
+    randomPending.current = false;
+    const pack = randomStorePack(packs);
+    if (pack) load(pack);
+    else setError('No packs with tracks are available.');
+  }, [packs, load]);
   const resultText = result ? `${result.cancelled ? 'Loading stopped.' : 'Pack processed.'} ${result.added} added${result.skipped ? ` · ${result.skipped} already in library` : ''}${result.failures.length ? ` · ${result.failures.length} failed` : ''}.` : '';
   return <><dialog className="add-samples-dialog" ref={dialog} aria-labelledby="add-samples-title" onCancel={event => { event.preventDefault(); close(); }}>
     <div className="row"><h2 id="add-samples-title">{source === 'store' ? 'Looplicator store' : 'Add samples'}</h2><IconButton icon="close" label="Close add samples" onClick={close}/></div>
@@ -54,7 +61,7 @@ export function AddSamplesDialog({ onClose, onComputer, onLoadPack, progress, mi
         </fieldset>
         {loading && progress && <div className="upload-progress" role="status"><span><strong>{packs.find(pack => pack.id === selected)?.title}</strong> · {progress.stage} · {progress.track} · {progress.completed} / {progress.total}</span><progress aria-label="Store pack progress" value={progress.completed} max={progress.total}/></div>}
         {result && <div className="store-result" role="status"><p>{resultText}</p>{result.failures.length > 0 && <details><summary>Failed tracks</summary><ul>{result.failures.map((failure, index) => <li key={index}>{failure}</li>)}</ul><p>You can load this pack again to retry; existing tracks will be skipped.</p></details>}</div>}
-        <div className="actions">{loading ? <button type="button" onClick={() => importController.current?.abort()}>Stop loading</button> : <><button type="button" disabled={!selected} onClick={() => load()}>Load selected pack</button><button type="button" disabled={!packs.some(pack => pack.trackCount)} onClick={() => load(randomStorePack(packs))}>Load random pack</button><button type="button" onClick={close}>Done</button></>}</div>
+        <div className="actions">{loading ? <button type="button" onClick={() => importController.current?.abort()}>Stop loading</button> : <><button type="button" disabled={!selected} onClick={() => load(packs.find(pack => pack.id === selected))}>Load selected pack</button><button type="button" disabled={!packs.some(pack => pack.trackCount)} onClick={() => load(randomStorePack(packs))}>Load random pack</button><button type="button" onClick={close}>Done</button></>}</div>
       </>}
     </>}
   </dialog>

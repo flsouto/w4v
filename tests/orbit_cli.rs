@@ -103,7 +103,7 @@ fn cli_supports_explicit_roles_and_three_file_folders_without_modifying_sources(
             .args(["--seed", "42", "blend"])
             .arg(root.join("inputs"))
             .arg(root.join("folder.wav"))
-            .args([mixer, "slower"])
+            .args([mixer, "stretch"])
             .output()
             .unwrap();
         assert!(

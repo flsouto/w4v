@@ -40,7 +40,17 @@ struct Cli {
 }
 
 #[derive(Parser)]
+struct FxArgs {
+    input: String,
+    output: String,
+    /// An effect name or a comma-separated chain
+    effect: String,
+}
+
+#[derive(Parser)]
 enum Commands {
+    /// Apply named effects to an existing WAV
+    Fx(FxArgs),
     Reverb(ReverbArgs),
     Reverse(ReverseArgs),
     Speed(SpeedArgs),
@@ -57,6 +67,8 @@ enum Commands {
     Add(AddArgs),
     Chop(ChopArgs),
     Overdrive(OverdriveArgs),
+    #[cfg(not(target_arch = "wasm32"))]
+    Oops(w4v::oops::OopsArgs),
     Gain(GainArgs),
     #[command(name = "maxgain")]
     MaxGain(MaxGainArgs),
@@ -74,6 +86,13 @@ fn main() -> Result<(), String> {
     let cli = Cli::parse();
 
     match &cli.command {
+        Commands::Fx(args) => {
+            let mut rng = cli.seed.map_or_else(StdRng::from_entropy, StdRng::seed_from_u64);
+            let input_wav = fs::read(&args.input).map_err(|e| format!("Failed to read input file: {}", e))?;
+            let output_wav = w4v::fx::apply_fx_with_rng(&input_wav, &mut rng, args.effect.clone())?;
+            fs::write(&args.output, output_wav).map_err(|e| format!("Failed to write output file: {}", e))?;
+            println!("Saved to {}", args.output);
+        }
         Commands::Reverb(args) => {
             println!("Applying reverb to {}...", args.input);
             let input_wav = fs::read(&args.input).map_err(|e| format!("Failed to read input file: {}", e))?;
@@ -187,6 +206,13 @@ fn main() -> Result<(), String> {
             fs::write(&args.output, output_wav).map_err(|e| format!("Failed to write output file: {}", e))?;
             println!("Saved to {}", args.output);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        Commands::Oops(args) => {
+            let input_wav = fs::read(&args.input).map_err(|e| format!("Failed to read input file: {}", e))?;
+            let output_wav = w4v::oops::oops(&input_wav)?;
+            fs::write(&args.output, output_wav).map_err(|e| format!("Failed to write output file: {}", e))?;
+            println!("Saved to {}", args.output);
+        }
         Commands::Gain(args) => {
             println!("Applying gain of {}dB to {}...", args.gain, args.input);
             let input_wav = fs::read(&args.input).map_err(|e| format!("Failed to read input file: {}", e))?;
@@ -255,7 +281,11 @@ fn main() -> Result<(), String> {
                 .filter(|entry| entry.path().extension().map_or(false, |ext| ext == "wav"))
                 .collect::<Vec<_>>();
 
-            let required = if args.blender == "experimental" || w4v::blenders::experimental::find(&args.blender).is_some() { 3 } else { 4 };
+            let required = match args.blender.as_str() {
+                "samshuf" | "bassy" => 2,
+                name if name == "experimental" || w4v::blenders::experimental::find(name).is_some() => 3,
+                _ => 4,
+            };
             if entries.len() < required { return Err(format!("Input folder must contain at least {} WAV files", required)); }
 
             let mut samples = Vec::new();

@@ -21,7 +21,7 @@ try {
   assert.equal(await page.locator('#root').count(),0,'News must not fall back to the DAW');
   const published = page.locator('.posts').first().getByRole('link',{name:'Read the release note →',exact:true}).first();
   await published.click();
-  await page.getByRole('heading',{name:/Looplicator DAW 3(?:\.3)?:/}).waitFor();
+  await page.getByRole('heading',{name:/Looplicator DAW 3(?:\.\d+)?:/}).waitFor();
   await page.getByRole('link',{name:'← All news',exact:true}).click();
   const draftFiles = readdirSync(join(root,'web/news/drafts')).filter(file=>file.endsWith('.json'));
   for (const file of draftFiles) {

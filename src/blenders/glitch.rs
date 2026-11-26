@@ -86,7 +86,7 @@ pub fn glitch(wavs: &[&[u8]], rng: &mut StdRng) -> Result<Vec<u8>, String> {
     wrap_samples(out, spec)
 }
 
-fn resize(input: &[f32], channels: usize, frames: usize) -> Vec<f32> {
+pub(super) fn resize(input: &[f32], channels: usize, frames: usize) -> Vec<f32> {
     let source_frames = input.len() / channels;
     (0..frames * channels)
         .map(|i| {
@@ -123,13 +123,19 @@ fn fade_edges(input: &mut [f32], channels: usize, rate: u32) {
     }
 }
 
-// Hann-windowed overlap-add: fixed output length, shared grain positions for
-// all channels. Source-center speed controls tempo; local rate controls pitch.
-fn granular(input: &[f32], channels: usize, rate: u32, pitch: f64, speed: f64) -> Vec<f32> {
-    let frames = input.len() / channels;
-    let grain = ((rate as usize / 25).max(8)).min(frames.max(8));
+pub(super) fn granular(input: &[f32], channels: usize, rate: u32, pitch: f64, speed: f64) -> Vec<f32> {
+    granular_frames(input, channels, rate, pitch, speed, input.len() / channels)
+}
+
+// Hann-windowed overlap-add with shared grain positions for all channels.
+// Source-center speed controls tempo; local rate controls pitch.
+pub(crate) fn granular_frames(
+    input: &[f32], channels: usize, rate: u32, pitch: f64, speed: f64, frames: usize,
+) -> Vec<f32> {
+    let source_frames = input.len() / channels;
+    let grain = ((rate as usize / 25).max(8)).min(source_frames.max(8));
     let hop = (grain / 4).max(1);
-    let mut output = vec![0.0; input.len()];
+    let mut output = vec![0.0; frames * channels];
     let mut weights = vec![0.0_f64; frames];
     let mut center = -(grain as isize);
     while center < (frames + grain) as isize {
@@ -140,7 +146,7 @@ fn granular(input: &[f32], channels: usize, rate: u32, pitch: f64, speed: f64) -
                 continue;
             }
             let source = center as f64 * speed + relative * pitch;
-            if source < 0.0 || source > (frames - 1) as f64 {
+            if source < 0.0 || source > (source_frames - 1) as f64 {
                 continue;
             }
             let weight = 0.5 - 0.5 * (TAU * offset as f64 / grain as f64).cos();

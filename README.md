@@ -93,9 +93,19 @@ This is a musical rather than bit-identical port: pitch shifting and stretching 
 
 Tests cover registration, two-input dispatch, seeded repeatability, duration normalization, identical repeated cycles, pitch/tempo behavior, SoX fade reference values, and invalid inputs. The browser compatibility check also generates a glitch loop through the real WASM worker with reverse FX and verifies the decoded output.
 
+`bassy` and its dependency `samshuf` accept two input WAVs and are available in the CLI and browser. `samshuf` matches their durations, shuffles sixteen slices from the first quarter of one or both loops, stutters and fades slices, and repeats the result four times with optional reverb. `bassy` builds on that loop with a low-pass filter, overdrive, and optional oscillator modulation, stereo subtraction, and pitch shift. Both use the Rust engine's effects and seeded randomness. They are available by name through `blend` and can be selected by the CLI's `rand` mixer.
+
+The `oops` effect puts the left-minus-right signal in both output channels. It requires a stereo WAV, and identical channels cancel to silence. The FX picker and CLI also expose `pitch`, `stretch`, `modulate`, `tremolo`, `delay`, and `overdrive`. Pitch changes preserve duration, stretch lengthens a loop at roughly the original pitch, and delay shifts the first channel while preserving length. FX parameters are selected by seed. Overdrive compensates for the distortion boost and keeps peak and RMS levels at least 2 dB below the input to that effect.
+
+```sh
+cargo run --release -- oops stereo.wav side.wav
+cargo run --release -- --seed 42 fx input.wav output.wav pitch,tremolo
+cargo run --release -- --seed 42 blend ./input-loops ./bassy.wav bassy oops
+```
+
 ## Experimental mixers (CLI only)
 
-Experimental mixers live separately in `src/blenders/experimental/`. The `experimental` mixer randomly chooses one of that catalog’s registered experiments (currently Orbit and Imprint). Native `rand` chooses among the eight regular mixers and `experimental`, never individual experiments. You can still request an experiment by name. Neither `experimental` nor the experimental catalog is compiled into WASM.
+Experimental mixers live separately in `src/blenders/experimental/`. The `experimental` mixer randomly chooses one of that catalog’s registered experiments (currently Orbit and Imprint). Native `rand` chooses among the regular mixers and `experimental`, never individual experiments. You can still request an experiment by name. Neither `experimental` nor the experimental catalog is compiled into WASM.
 
 ```sh
 cargo run --release -- --seed 42 blend /path/to/samples output.wav experimental
@@ -244,3 +254,5 @@ Before completing UI/renderer changes, run **`npm run check`**. After the first-
 The renderer now uses the versioned capture API (`loadBatch`, `showLoop`, `setPresentation`, `renderFrame`) and explicit capture targets. Contract details and change requirements live in [docs/capture-api.md](docs/capture-api.md) and [AGENTS.md](AGENTS.md). The development-only adapter is excluded from production and a build guard rejects accidental exposure. UI and encoding cache fingerprints remain active.
 
 The library also shows import progress while adding each loop, counts filtered versus total loops, and provides brief accessible save/favorite notifications with visual feedback.
+
+Open the DAW with `#randpack` to import one randomly selected Looplicator store pack. The app clears the hash when the request starts, so refreshing the page does not import another pack.

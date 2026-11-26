@@ -148,3 +148,48 @@ fn cli_xfade_accepts_mixed_rates_and_channels_without_changing_sources() {
     assert!(samples.iter().all(|s| s.is_finite()));
     assert!((w4v::len(&bytes).unwrap() - 0.5).abs() < 0.005);
 }
+
+#[test]
+fn cli_bassy_and_samshuf_accept_two_inputs_and_produce_seeded_audio() {
+    let directory = std::env::temp_dir().join(format!(
+        "w4v-bassy-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let input = directory.join("inputs");
+    fs::create_dir_all(&input).unwrap();
+    fs::write(input.join("a.wav"), wav(44100, 2)).unwrap();
+    fs::write(input.join("b.wav"), wav(22050, 1)).unwrap();
+    let output_path = directory.join("output.wav");
+    let run = |mixer: &str| {
+        let result = Command::new(env!("CARGO_BIN_EXE_w4v"))
+            .args(["--seed", "42", "blend"])
+            .arg(&input)
+            .arg(&output_path)
+            .arg(mixer)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        fs::read(&output_path).unwrap()
+    };
+    let bassy = run("bassy");
+    let repeated = run("bassy");
+    let shuffled = run("samshuf");
+    fs::remove_dir_all(&directory).unwrap();
+    assert_eq!(bassy, repeated);
+    assert_ne!(bassy, shuffled);
+    for output in [bassy, shuffled] {
+        let (samples, spec) = get_samples(&output).unwrap();
+        assert_eq!(spec.sample_rate, 44100);
+        assert_eq!(spec.channels, 2);
+        assert!(samples.len().abs_diff(44100) < 128);
+        assert!(samples.iter().any(|sample| sample.abs() > 0.1));
+    }
+}
