@@ -17,3 +17,12 @@ Completed through capture API v1, `data-capture` targets, `npm run check`, the c
 - [x] Show loader indicator while loading loops into library (try to update the list for every new loop added).
 - [x] Show count of loops in the current filtered list inside the library.
 - [x] Show an indicator or some kind of flash or animation when saving / favoriting a loop.
+
+## Future ideas
+
+- [ ] Explore wallet-based supporter unlocks for selected mixers and FX.
+  - Keep the static frontend and local Rust/WASM processing; client-side restrictions are bypassable, which is acceptable for this supporter model.
+  - Preferred starting point: native USDC on Base, with a one-time payment granting permanent access to a feature pack for the paying wallet.
+  - Use a small purchase contract to accept payment and record wallet entitlements; the frontend reads them through an RPC provider. No application backend, custom token, or NFT is required.
+  - Explain the network clearly and estimate fees before payment. Conventional wallets generally need ETH on Base for gas as well as USDC; consider sponsored gas later.
+  - ETH on Base is an alternative for a simpler initial payment flow, at the cost of volatile pricing. Reassess network/token suitability before implementation.

@@ -7,7 +7,7 @@ dum() {
 }
 
 mkvid() {
-    npm run render:videos -- --portion 1/2 --last "$1" --random-ui "${@:2}"
+    npm run render:videos -- --portion 1/2 --last "$1" --mixer random --fx random "${@:2}"
 }
 
 vidplan() {
