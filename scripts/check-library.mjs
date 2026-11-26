@@ -21,11 +21,27 @@ try {
     put(0,'RIFF');view.setUint32(4,raw.byteLength-8,true);put(8,'WAVE');put(12,'fmt ');view.setUint32(16,16,true);view.setUint16(20,1,true);view.setUint16(22,2,true);view.setUint32(24,44100,true);view.setUint32(28,176400,true);view.setUint16(32,4,true);view.setUint16(34,16,true);put(36,'data');view.setUint32(40,frames*4,true);
     for(let i=0;i<frames;i++){view.setInt16(44+i*4,Math.sin(i*.03)*10000,true);view.setInt16(46+i*4,Math.sin(i*.05)*10000,true);}
     const tx=db.transaction('audioFiles','readwrite');
-    for(let i=0;i<80;i++)tx.objectStore('audioFiles').put({id:`fixture-${i}`,name:`fixture-${i}.wav`,type:'audio/wav',size:raw.byteLength,data:raw,lastModified:Date.now(),favorite:false,isGenerated:false});
+    for (let i=0; i<80; i++) {
+      const storePack = i === 2 ? {price:0} : i === 3 ? {price:5} : null;
+      const id = i >= 2 && i <= 4 ? `store:fixture-${i}` : `fixture-${i}`;
+      tx.objectStore('audioFiles').put({id,name:`fixture-${i}.wav`,type:'audio/wav',size:raw.byteLength,data:raw,lastModified:Date.now(),favorite:false,isGenerated:false,storePack});
+    }
     await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);});db.close();
   });
   await page.reload();
   await page.waitForFunction(()=>document.querySelectorAll('article').length===80 && [...document.querySelectorAll('article audio')].every(a=>a.src.startsWith('blob:')));
+  for (const index of [1, 2]) {
+    const filename = `fixture-${index}.wav`;
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', {name:`Download ${filename}`, exact:true}).click(),
+    ]);
+    assert.equal(download.suggestedFilename(), filename);
+    assert.equal(await download.failure(), null);
+  }
+  for (const index of [3, 4]) {
+    assert.equal(await page.getByRole('button', {name:`Download fixture-${index}.wav`, exact:true}).count(), 0);
+  }
   await page.getByLabel('FX',{exact:true}).selectOption('reverb');
   await page.getByRole('button',{name:'Random mixer',exact:true}).click();
   await page.getByRole('button',{name:'Random FX',exact:true}).click();
