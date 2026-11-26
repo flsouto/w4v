@@ -43,7 +43,7 @@ export function createRenderBridge({ setOutput, setFiles, setTime, setBpm, setCa
         if(showUrl) {
           const address=document.createElement('a');
           address.dataset.capture='address';address.href='https://daw.looplicator.com';address.textContent='https://daw.looplicator.com';
-          address.style.cssText='font:13px ui-monospace,monospace;color:#a5e6cf;text-decoration:none;border:1px solid #40534d;background:#1b2925;padding:10px 14px;border-radius:7px;margin-left:auto;white-space:nowrap';
+          address.style.cssText='font:13px ui-monospace,monospace;color:var(--accent-light);text-decoration:none;border:1px solid var(--accent-border);background:var(--accent-surface);padding:10px 14px;border-radius:7px;margin-left:auto;white-space:nowrap';
           document.querySelector(CAPTURE_TARGETS.header).append(address);
         }
       }

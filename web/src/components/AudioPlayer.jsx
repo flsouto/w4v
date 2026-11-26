@@ -51,7 +51,7 @@ export function AudioPlayer({ src, name, buffer, rate = 1, autoPlay = false, ren
     if (!buffer || !canvas.current) return;
     const el = canvas.current, ctx = el.getContext('2d');
     ctx.clearRect(0, 0, el.width, el.height);
-    ctx.fillStyle = '#7fe0be';
+    ctx.fillStyle = getComputedStyle(el).getPropertyValue('--accent').trim();
     const peaks = waveformPeaks(buffer, el.width);
     for (let x = 0; x < peaks.length; x++) {
       const peak = peaks[x];
